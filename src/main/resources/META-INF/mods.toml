@@ -1,0 +1,18 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="CC BY-NC 4.0"
+
+[[mods]]
+modId="actionbar"
+version="${version}"
+displayName="Actionbar by Karl Karlmann"
+displayURL="https://www.n3g.de"
+credits="<3 Luv"
+authors="KarlKarlmann"
+
+[[dependencies.stones]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1]"
+    ordering="AFTER"
+    side="BOTH"
