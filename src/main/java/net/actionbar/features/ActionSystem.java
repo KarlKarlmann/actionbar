@@ -260,7 +260,7 @@ public class ActionSystem {
     }
 
     // =========================================================================
-    // CORE LOGIK (Refactored)
+    // CORE LOGIK
     // =========================================================================
 
     public static void refreshCalculatedActions() {
@@ -462,7 +462,22 @@ public class ActionSystem {
     // ICONS, TOOLTIPS & COOLDOWNS
     // =========================================================================
 
+    /**
+     * Ermittelt den Eingabestream für die Icon-Textur einer bestimmten Fähigkeit.
+     * Dient als gemeinsame Pipeline für Grafikregistrierungen und Template-Exporte.
+     */
     public static Optional<InputStream> getIconSourceStream(String idStr) {
+        // 1. Zuerst prüfen wir, ob ein API-Provider ein Custom-Icon bereitstellt
+        for (ActionDataProvider provider : DATA_PROVIDERS) {
+            ResourceLocation icon = provider.getIcon(idStr);
+            if (icon != null) {
+                try {
+                    var res = Minecraft.getInstance().getResourceManager().getResource(icon);
+                    if (res.isPresent()) return Optional.of(res.get().open());
+                } catch (Exception ignored) {}
+            }
+        }
+
         ResourceLocation id = ResourceLocation.tryParse(idStr);
         if (id == null) return Optional.empty();
 
@@ -470,12 +485,14 @@ public class ActionSystem {
             String modId = id.getNamespace();
             String safeName = id.getPath().replace("keybind/", "");
             
+            // Override-Textur aus Resourcepacks prüfen
             ResourceLocation override = new ResourceLocation(ActionbarMod.MODID, "textures/gui/keybinds/" + modId + "." + safeName + ".png");
             try {
                 var resourceOpt = Minecraft.getInstance().getResourceManager().getResource(override);
                 if (resourceOpt.isPresent()) return Optional.of(resourceOpt.get().open());
             } catch (Exception ignored) {}
 
+            // Mod-Container-Logo prüfen
             Optional<? extends ModContainer> modOpt = ModList.get().getModContainerById(modId);
             if (modOpt.isPresent()) {
                 ModContainer mod = modOpt.get();
@@ -487,8 +504,17 @@ public class ActionSystem {
                     } catch (Exception ignored) {}
                 }
             }
+
+            // KORREKTUR: Wenn kein Mod-Logo existiert, greift das Spiel-HUD auf getModLogo() zurück.
+            // Dies nutzt ein Fallback basierend auf "modId:keybind/logo_extractor".
+            // Damit Ingame-HUD und Exportierte Vorlagen-PNGs 100% übereinstimmen, nutzen wir denselben Identifier!
+            String extractorId = modId + ":keybind/logo_extractor";
+            int iconIndex = (Math.abs(extractorId.hashCode()) % 34) + 1;
+            String resourcePath = "/assets/actionbar/textures/gui/action_generic_" + iconIndex + ".png";
+            return Optional.ofNullable(ActionSystem.class.getResourceAsStream(resourcePath));
         }
 
+        // Standard generisches Fallback für sonstige Aktionen (nicht Keybinds)
         int iconIndex = (Math.abs(idStr.hashCode()) % 34) + 1;
         String resourcePath = "/assets/actionbar/textures/gui/action_generic_" + iconIndex + ".png";
         return Optional.ofNullable(ActionSystem.class.getResourceAsStream(resourcePath));

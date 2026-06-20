@@ -10,7 +10,7 @@ displayURL="https://www.n3g.de"
 credits="<3 Luv"
 authors="KarlKarlmann"
 
-[[dependencies.stones]]
+[[dependencies.actionbar]]
     modId="minecraft"
     mandatory=true
     versionRange="[1.20.1]"

@@ -9,7 +9,8 @@
   "client": [
     "jei.JeiOverlayMixin",
     "RegisterKeyMappingsEventMixin",
-	"KeyMappingMixin"
+	"KeyMappingMixin",
+	"MouseHandlerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

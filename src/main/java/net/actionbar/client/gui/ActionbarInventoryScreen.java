@@ -6,15 +6,17 @@ import net.actionbar.features.ActionSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.inventory.tooltip.TooltipComponent;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.RegisterClientTooltipComponentFactoriesEvent;
 import net.minecraftforge.client.event.RenderTooltipEvent;
 import net.minecraftforge.client.event.ScreenEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -29,6 +31,103 @@ import java.util.List;
 public class ActionbarInventoryScreen {
 
     private static int activeMenuSlot = -1;
+    
+    // Flag für unseren Tooltip-Gatherer
+    private static String currentTooltipActionId = null;
+
+    // =========================================================================
+    // NATIVE TOOLTIP COMPONENTS
+    // =========================================================================
+
+    @Mod.EventBusSubscriber(modid = ActionbarMod.MODID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+    public static class TooltipEvents {
+        @SubscribeEvent
+        public static void registerTooltipComponents(RegisterClientTooltipComponentFactoriesEvent event) {
+            event.register(ActionHeaderData.class, ClientActionHeaderComponent::new);
+        }
+    }
+
+    public record ActionHeaderData(ResourceLocation icon, FormattedText title) implements TooltipComponent {}
+
+    public static class ClientActionHeaderComponent implements ClientTooltipComponent {
+        private final ResourceLocation icon;
+        private final FormattedCharSequence titleText;
+
+        public ClientActionHeaderComponent(ActionHeaderData data) {
+            this.icon = data.icon();
+            this.titleText = net.minecraft.locale.Language.getInstance().getVisualOrder(data.title());
+        }
+
+        @Override
+        public int getHeight() { return 18; }
+
+        @Override
+        public int getWidth(net.minecraft.client.gui.Font font) {
+            return 20 + font.width(this.titleText);
+        }
+
+        @Override
+        public void renderImage(net.minecraft.client.gui.Font font, int x, int y, GuiGraphics gui) {
+            if (this.icon != null) gui.blit(this.icon, x, y + 1, 0, 0, 16, 16, 16, 16);
+            gui.drawString(font, this.titleText, x + 20, y + 5, 0xFFFFFFFF, true);
+        }
+    }
+
+    // =========================================================================
+    // HELPER METHODEN FÜR DRY-LOGIK UND KOLLISIONSERKENNUNG
+    // =========================================================================
+
+    private static List<ResourceLocation> getVisibleActionsForMenu() {
+        boolean showAll = net.minecraft.client.gui.screens.Screen.hasShiftDown();
+        List<ResourceLocation> listToRender = new ArrayList<>();
+        List<ResourceLocation> sourceList = showAll ? ActionSystem.getAllFoundActions() : ActionSystem.getAvailableActions();
+        
+        for (ResourceLocation loc : sourceList) {
+            if (!ActionSystem.isBypassed(loc.toString())) {
+                listToRender.add(loc);
+            }
+        }
+        return listToRender;
+    }
+
+    private static int getSlotY(int yBase, int idx, int step) {
+        return yBase - 22 - (idx * step);
+    }
+
+    /**
+     * Prüft mathematisch, ob die Maus gerade über IRGENDEINEM Element unserer Actionbar schwebt.
+     */
+    public static boolean isHoveringActionbarUi(InventoryScreen inv, double mouseX, double mouseY) {
+        int xBase = inv.width / 2 + 95; 
+        int yBase = inv.height - 22;
+
+        for (int i = 1; i <= 3; i++) {
+            int x = xBase + (i - 1) * 22;
+            if (mouseX >= x && mouseX <= x + 20 && mouseY >= yBase && mouseY <= yBase + 20) return true;
+            
+            List<String> bypassedForSlot = ActionSystem.getBypassedSkillsForSlot(i);
+            for (int j = 0; j < bypassedForSlot.size(); j++) {
+                int tabY = yBase - 6 - j * 5;
+                if (mouseX >= x + 1 && mouseX <= x + 19 && mouseY >= tabY && mouseY <= tabY + 5) return true;
+            }
+        }
+
+        if (activeMenuSlot != -1) {
+            int x = xBase + (activeMenuSlot - 1) * 22;
+            List<ResourceLocation> listToRender = getVisibleActionsForMenu();
+            int step = 20;
+            if (listToRender.size() > 6) step = Math.max(4, 20 - (listToRender.size() - 6));
+            for (int idx = 0; idx < listToRender.size(); idx++) {
+                int sy = getSlotY(yBase, idx, step);
+                if (mouseX >= x && mouseX <= x + 18 && mouseY >= sy && mouseY <= sy + 18) return true;
+            }
+        }
+        return false;
+    }
+
+    // =========================================================================
+    // SCREEN RENDERING
+    // =========================================================================
 
     @SubscribeEvent
     public static void onScreenInit(ScreenEvent.Init.Post event) {
@@ -41,19 +140,18 @@ public class ActionbarInventoryScreen {
     public static void onInventoryRender(ScreenEvent.Render.Post event) {
         if (!(event.getScreen() instanceof InventoryScreen inv)) return;
         GuiGraphics gui = event.getGuiGraphics();
+        
         int xBase = inv.width / 2 + 95; 
         int yBase = inv.height - 22;
-
         String tooltipToRender = null; 
 
         gui.pose().pushPose();
-        gui.pose().translate(0.0f, 0.0f, 800.0f);
+        gui.pose().translate(0.0f, 0.0f, 800.0f); // UI ordentlich über das Inventar anheben
 
         for (int i = 1; i <= 3; i++) {
             int x = xBase + (i - 1) * 22;
             boolean hovered = event.getMouseX() >= x && event.getMouseX() <= x + 20 && event.getMouseY() >= yBase && event.getMouseY() <= yBase + 20;
             
-            // Nutzt nun die zentrale statische Methode aus dem ActionSystem!
             List<String> bypassedForSlot = ActionSystem.getBypassedSkillsForSlot(i);
             int hoveredTabIdx = -1;
 
@@ -89,9 +187,15 @@ public class ActionbarInventoryScreen {
         }
 
         if (tooltipToRender != null) {
-            ItemStack dummyStack = new ItemStack(Items.PAPER);
-            dummyStack.getOrCreateTag().putString("actionbar_tooltip", tooltipToRender);
-            gui.renderTooltip(Minecraft.getInstance().font, dummyStack, event.getMouseX(), event.getMouseY());
+            currentTooltipActionId = tooltipToRender;
+            try {
+                gui.pose().pushPose();
+                gui.pose().translate(0.0f, 0.0f, 200.0f); // Ein sanfter Push für unseren eigenen Tooltip
+                gui.renderComponentTooltip(Minecraft.getInstance().font, java.util.List.of(Component.empty()), event.getMouseX(), event.getMouseY());
+                gui.pose().popPose();
+            } finally {
+                currentTooltipActionId = null;
+            }
         }
 
         gui.pose().popPose();
@@ -99,12 +203,23 @@ public class ActionbarInventoryScreen {
 
     @SubscribeEvent
     public static void onGatherTooltip(RenderTooltipEvent.GatherComponents event) {
-        ItemStack stack = event.getItemStack();
-        if (stack.hasTag() && stack.getTag().contains("actionbar_tooltip")) {
-            String actionId = stack.getTag().getString("actionbar_tooltip");
+        if (currentTooltipActionId != null) {
             event.getTooltipElements().clear();
-            List<Either<FormattedText, TooltipComponent>> data = ActionSystem.getActionTooltip(actionId);
-            event.getTooltipElements().addAll(data);
+            List<Either<FormattedText, TooltipComponent>> data = ActionSystem.getActionTooltip(currentTooltipActionId);
+            
+            if (!data.isEmpty()) {
+                Either<FormattedText, TooltipComponent> first = data.get(0);
+                if (first.left().isPresent()) {
+                    ResourceLocation icon = ActionSystem.getActionIcon(currentTooltipActionId);
+                    event.getTooltipElements().add(Either.right(new ActionHeaderData(icon, first.left().get())));
+                } else {
+                    event.getTooltipElements().add(first);
+                }
+                
+                for (int i = 1; i < data.size(); i++) {
+                    event.getTooltipElements().add(data.get(i));
+                }
+            }
         }
     }
 
@@ -119,8 +234,8 @@ public class ActionbarInventoryScreen {
         }
     }
 
-    private static void renderElement(GuiGraphics gui, ResourceLocation skillId, int idx, int step, int x, int y, boolean isHovered) {
-        int sy = y - 22 - (idx * step);
+    private static void renderElement(GuiGraphics gui, ResourceLocation skillId, int idx, int step, int x, int yBase, boolean isHovered) {
+        int sy = getSlotY(yBase, idx, step);
         boolean isBypassed = ActionSystem.isBypassed(skillId.toString());
         boolean isHidden = ActionSystem.isHidden(skillId.toString());
         int renderX = isHovered ? (activeMenuSlot == 3 ? x - 2 : x + 2) : x;
@@ -155,18 +270,8 @@ public class ActionbarInventoryScreen {
         }
     }
 
-    private static String renderSkillList(GuiGraphics gui, int mx, int my, int x, int y) {
-        boolean showAll = net.minecraft.client.gui.screens.Screen.hasShiftDown();
-        
-        List<ResourceLocation> listToRender = new ArrayList<>();
-        List<ResourceLocation> sourceList = showAll ? ActionSystem.getAllFoundActions() : ActionSystem.getAvailableActions();
-        
-        for (ResourceLocation loc : sourceList) {
-            if (!ActionSystem.isBypassed(loc.toString())) {
-                listToRender.add(loc);
-            }
-        }
-        
+    private static String renderSkillList(GuiGraphics gui, int mx, int my, int x, int yBase) {
+        List<ResourceLocation> listToRender = getVisibleActionsForMenu();
         if (listToRender.isEmpty()) return null;
 
         int step = 20;
@@ -174,7 +279,7 @@ public class ActionbarInventoryScreen {
         int hoveredIdx = -1;
 
         for (int i = 0; i < listToRender.size(); i++) {
-            int sy = y - 22 - (i * step);
+            int sy = getSlotY(yBase, i, step);
             if (mx >= x && mx <= x + 18 && my >= sy && my <= sy + 18) {
                 hoveredIdx = i;
                 break; 
@@ -183,23 +288,27 @@ public class ActionbarInventoryScreen {
 
         for (int i = listToRender.size() - 1; i >= 0; i--) {
             if (i == hoveredIdx) continue;
-            renderElement(gui, listToRender.get(i), i, step, x, y, false);
+            renderElement(gui, listToRender.get(i), i, step, x, yBase, false);
         }
 
         if (hoveredIdx != -1) {
-            renderElement(gui, listToRender.get(hoveredIdx), hoveredIdx, step, x, y, true);
+            renderElement(gui, listToRender.get(hoveredIdx), hoveredIdx, step, x, yBase, true);
             return listToRender.get(hoveredIdx).toString();
         }
         return null;
     }
 
-    @SubscribeEvent
-    public static void onInventoryClick(ScreenEvent.MouseButtonPressed.Pre event) {
-        if (!(event.getScreen() instanceof InventoryScreen inv)) return;
+    /**
+     * Wird vom MouseHandlerMixin VOR allen anderen Mods (inkl. EMI) aufgerufen!
+     */
+    public static boolean handleEarlyClick(InventoryScreen inv, double mouseX, double mouseY, int clickedButton) {
+        if (!isHoveringActionbarUi(inv, mouseX, mouseY)) {
+            activeMenuSlot = -1;
+            return false; 
+        }
+
         int xBase = inv.width / 2 + 95; 
         int yBase = inv.height - 22;
-
-        int clickedButton = event.getButton();
 
         if (activeMenuSlot == -1) {
             for (int i = 1; i <= 3; i++) {
@@ -207,20 +316,18 @@ public class ActionbarInventoryScreen {
                 List<String> bypassedForSlot = ActionSystem.getBypassedSkillsForSlot(i);
                 for (int j = 0; j < bypassedForSlot.size(); j++) {
                     int tabY = yBase - 6 - j * 5;
-                    boolean tabHovered = event.getMouseX() >= x + 1 && event.getMouseX() <= x + 19 
-                            && event.getMouseY() >= tabY && event.getMouseY() <= tabY + 5;
+                    boolean tabHovered = mouseX >= x + 1 && mouseX <= x + 19 
+                            && mouseY >= tabY && mouseY <= tabY + 5;
                     
                     if (tabHovered) {
                         String idStr = bypassedForSlot.get(j);
                         if (net.minecraft.client.gui.screens.Screen.hasControlDown() && (clickedButton == 0 || clickedButton == 1)) {
                             ActionSystem.toggleBypass(idStr);
-                            event.setCanceled(true);
-                            return;
+                            return true;
                         } 
                         else if (clickedButton == 1) {
                             ActionSystem.toggleHide(idStr);
-                            event.setCanceled(true);
-                            return;
+                            return true;
                         }
                     }
                 }
@@ -229,24 +336,15 @@ public class ActionbarInventoryScreen {
 
         if (activeMenuSlot != -1) {
             int x = xBase + (activeMenuSlot - 1) * 22;
-            boolean showAll = net.minecraft.client.gui.screens.Screen.hasShiftDown();
-            
-            List<ResourceLocation> listToRender = new ArrayList<>();
-            List<ResourceLocation> sourceList = showAll ? ActionSystem.getAllFoundActions() : ActionSystem.getAvailableActions();
-            
-            for (ResourceLocation loc : sourceList) {
-                if (!ActionSystem.isBypassed(loc.toString())) {
-                    listToRender.add(loc);
-                }
-            }
+            List<ResourceLocation> listToRender = getVisibleActionsForMenu();
 
             int step = 20;
             if (listToRender.size() > 6) step = Math.max(4, 20 - (listToRender.size() - 6));
             int clickedIdx = -1;
 
             for (int idx = 0; idx < listToRender.size(); idx++) {
-                int sy = yBase - (idx * step) - 22;
-                if (event.getMouseX() >= x && event.getMouseX() <= x + 18 && event.getMouseY() >= sy && event.getMouseY() <= sy + 18) {
+                int sy = getSlotY(yBase, idx, step);
+                if (mouseX >= x && mouseX <= x + 18 && mouseY >= sy && mouseY <= sy + 18) {
                     clickedIdx = idx;
                     break;
                 }
@@ -257,34 +355,31 @@ public class ActionbarInventoryScreen {
                 
                 if (net.minecraft.client.gui.screens.Screen.hasControlDown() && (clickedButton == 0 || clickedButton == 1)) {
                     ActionSystem.toggleBypass(idStr);
-                    event.setCanceled(true);
-                    return;
+                    return true;
                 }
                 
                 if (clickedButton == 1) { 
                     ActionSystem.toggleHide(idStr);
-                    event.setCanceled(true);
-                    return;
+                    return true;
                 } 
                 else if (clickedButton == 0) { 
                     if (!ActionSystem.isHidden(idStr) && !ActionSystem.isBypassed(idStr)) {
                         ActionSystem.setSlotRuneId(activeMenuSlot, idStr);
                         activeMenuSlot = -1;
                     }
-                    event.setCanceled(true);
-                    return;
+                    return true;
                 }
             }
         }
 
         for (int i = 1; i <= 3; i++) {
             int x = xBase + (i - 1) * 22;
-            if (event.getMouseX() >= x && event.getMouseX() <= x + 20 && event.getMouseY() >= yBase && event.getMouseY() <= yBase + 20) {
+            if (mouseX >= x && mouseX <= x + 20 && mouseY >= yBase && mouseY <= yBase + 20) {
                 if (clickedButton == 0) activeMenuSlot = (activeMenuSlot == i) ? -1 : i;
-                event.setCanceled(true);
-                return;
+                return true;
             }
         }
-        activeMenuSlot = -1;
+        
+        return true; 
     }
 }
